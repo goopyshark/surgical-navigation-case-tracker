@@ -1,7 +1,7 @@
-
 import { NextResponse } from "next/server";
 import { getSupabaseServer } from "../../../lib/supabaseServer";
 import { requireRole } from "../../../lib/requireRole";
+import { validateDuration } from "../../../lib/caseValidation";
 
 export const dynamic = "force-dynamic";
 
@@ -127,53 +127,52 @@ export async function PATCH(
 
     const input = body as Record<string, unknown>;
 
-    // Validate required fields.
+    // Validate required fields with descriptive messages.
     const requiredFields = [
-      "name",
-      "procedure",
-      "region",
-      "type",
-      "date",
-      "duration",
-      "status",
+      { field: "name", label: "Case name" },
+      { field: "procedure", label: "Procedure" },
+      { field: "region", label: "Region" },
+      { field: "type", label: "Technology type" },
+      { field: "date", label: "Case date" },
+      { field: "duration", label: "Duration" },
+      { field: "status", label: "Status" },
     ];
 
-    for (const field of requiredFields) {
+    for (const { field, label } of requiredFields) {
       if (
         typeof input[field] !== "string" ||
         !(input[field] as string).trim()
       ) {
         return NextResponse.json(
-          { error: `${field} is required.` },
+          {
+            error: `${label} is required.`,
+            field,
+          },
           { status: 400 }
         );
       }
     }
 
-    // Duration must be a positive whole number.
-    // No arbitrary maximum duration.
-    const durationInput = input.duration;
+    // Validate duration using the shared validation utility.
+    // The maximum is based on PostgreSQL's integer limit.
+    const durationError = validateDuration(input.duration);
 
-    const duration =
-      typeof durationInput === "string" &&
-      /^\d+$/.test(durationInput.trim())
-        ? Number(durationInput.trim())
-        : NaN;
-
-    if (
-      !Number.isSafeInteger(duration) ||
-      duration <= 0
-    ) {
+    if (durationError) {
       return NextResponse.json(
         {
-          error: "Duration must be a positive whole number.",
+          error: durationError,
+          field: "duration",
         },
         { status: 400 }
       );
     }
 
+    const duration = Number(
+      (input.duration as string).trim()
+    );
+
     // Validate the surgical case date.
-    const date = input.date as string;
+    const date = (input.date as string).trim();
 
     if (
       !/^\d{4}-\d{2}-\d{2}$/.test(date) ||
@@ -183,7 +182,10 @@ export async function PATCH(
         .slice(0, 10) !== date
     ) {
       return NextResponse.json(
-        { error: "Enter a valid case date." },
+        {
+          error: "Enter a valid case date.",
+          field: "date",
+        },
         { status: 400 }
       );
     }
@@ -198,6 +200,20 @@ export async function PATCH(
     };
 
     // Validate optional accuracy.
+    if (
+      input.accuracy !== undefined &&
+      input.accuracy !== null &&
+      typeof input.accuracy !== "string"
+    ) {
+      return NextResponse.json(
+        {
+          error: "Enter a valid navigation accuracy.",
+          field: "accuracy",
+        },
+        { status: 400 }
+      );
+    }
+
     const accuracyText = optionalText("accuracy");
 
     const accuracy =
@@ -211,7 +227,8 @@ export async function PATCH(
     ) {
       return NextResponse.json(
         {
-          error: "Accuracy must be a non-negative number.",
+          error: "Accuracy must be zero or greater.",
+          field: "accuracy",
         },
         { status: 400 }
       );
@@ -251,7 +268,10 @@ export async function PATCH(
       );
 
       return NextResponse.json(
-        { error: "Unable to update case." },
+        {
+          error:
+            "Unable to update case. Please try again.",
+        },
         { status: 500 }
       );
     }

@@ -2,6 +2,7 @@
 
 import { FormEvent, useEffect, useRef, useState } from "react";
 import { useParams } from "next/navigation";
+import { validateDuration, MAX_CASE_DURATION } from "../../../lib/caseValidation";
 import Navbar from "../../../components/Navbar";
 import type { SurgicalCase } from "../../../lib/caseStorage";
 import { mapDatabaseCase, type DatabaseCase } from "../../../lib/caseMapper";
@@ -17,7 +18,7 @@ export default function EditCasePage() {
     useState<SurgicalCase | null>(null);
 
   const [loaded, setLoaded] = useState(false);
-  type ValidatedField = "name" | "procedure" | "region" | "type" | "date" | "duration" | "accuracy";
+  type ValidatedField = "name" | "procedure" | "region" | "type" | "date" | "duration" | "accuracy" | "status";
   const [errors, setErrors] = useState<Partial<Record<ValidatedField, string>>>({});
   const fieldRefs = useRef<Partial<Record<ValidatedField, HTMLInputElement | HTMLSelectElement | null>>>({});
   const [saving, setSaving] = useState(false);
@@ -91,18 +92,16 @@ export default function EditCasePage() {
     if (!surgicalCase.region) nextErrors.region = "Select a region.";
     if (!surgicalCase.type) nextErrors.type = "Select a technology type.";
     if (!surgicalCase.date) nextErrors.date = "Select a case date.";
-    if (!surgicalCase.duration.trim()) {
-      nextErrors.duration = "Duration is required.";
-    } else if (!Number.isSafeInteger(Number(surgicalCase.duration)) || Number(surgicalCase.duration) <= 0) {
-      nextErrors.duration = "Duration must be greater than 0 minutes.";
-    }
+    const durationError = validateDuration(surgicalCase.duration);
+    if (durationError) nextErrors.duration = durationError;
+    if (!surgicalCase.status) nextErrors.status = "Select a status.";
     if (surgicalCase.accuracy.trim() &&
       (!Number.isFinite(Number(surgicalCase.accuracy)) || Number(surgicalCase.accuracy) < 0)) {
-      nextErrors.accuracy = "Accuracy must be zero or greater.";
+      nextErrors.accuracy = "Enter a valid accuracy of zero or greater.";
     }
 
     setErrors(nextErrors);
-    const firstInvalid = (["name", "procedure", "region", "type", "date", "duration", "accuracy"] as ValidatedField[])
+    const firstInvalid = (["name", "procedure", "region", "type", "date", "duration", "accuracy", "status"] as ValidatedField[])
       .find((field) => nextErrors[field]);
     if (firstInvalid) {
       requestAnimationFrame(() => {
@@ -134,11 +133,33 @@ export default function EditCasePage() {
           notes: surgicalCase.notes.trim() || "No additional notes were provided.",
         }),
       });
-      const result = await response.json();
+      const result = await response.json().catch(() => null);
       if (!response.ok) {
-        throw new Error(typeof result.error === "string" ? result.error : "Unable to save changes.");
+        if (response.status === 401) {
+          setSaveError("Your login session has expired. Please sign in again.");
+          return;
+        }
+        if (response.status === 403) {
+          setSaveError("Your account does not have permission to edit cases.");
+          return;
+        }
+        const message = typeof result?.error === "string"
+          ? result.error : "Unable to save changes. Please try again.";
+        const fields: ValidatedField[] = ["name", "procedure", "region", "type", "date", "duration", "accuracy", "status"];
+        const field = fields.find((item) => item === result?.field);
+        if (response.status === 400 && field) {
+          setErrors((previous) => ({ ...previous, [field]: message }));
+          requestAnimationFrame(() => {
+            const element = fieldRefs.current[field];
+            element?.scrollIntoView({ behavior: "smooth", block: "center" });
+            element?.focus({ preventScroll: true });
+          });
+        } else {
+          setSaveError(message);
+        }
+        return;
       }
-      if (!result.case?.id) throw new Error("Unexpected server response. Verify the record before retrying.");
+      if (!result?.case?.id) throw new Error("Unexpected server response. Verify the record before retrying.");
       window.location.replace(`/cases/${encodeURIComponent(result.case.id)}`);
       return;
     } catch (error) {
@@ -349,6 +370,8 @@ export default function EditCasePage() {
               <input
                 type="number"
                 min="1"
+                max={MAX_CASE_DURATION}
+                step="1"
                 value={surgicalCase.duration}
                 onChange={(event) =>
                   updateField("duration", event.target.value)
@@ -429,12 +452,18 @@ export default function EditCasePage() {
                 onChange={(event) =>
                   updateField("status", event.target.value)
                 }
-                className="w-full border border-slate-300 rounded-lg px-4 py-3 bg-white outline-none focus:ring-2 focus:ring-cyan-500"
+                ref={(element) => { fieldRefs.current.status = element; }}
+                aria-invalid={Boolean(errors.status)}
+                aria-describedby={errors.status ? "error-status" : undefined}
+                className={`w-full border ${errors.status ? "border-red-500 ring-1 ring-red-500" : "border-slate-300"} rounded-lg px-4 py-3 bg-white outline-none focus:ring-2 focus:ring-cyan-500`}
               >
                 <option>Planned</option>
                 <option>Completed</option>
                 <option>Cancelled</option>
               </select>
+              {errors.status && (
+                <p id="error-status" role="alert" className="mt-2 text-sm text-red-600">{errors.status}</p>
+              )}
             </div>
           </div>
 

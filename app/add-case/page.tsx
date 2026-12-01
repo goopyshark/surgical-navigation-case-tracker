@@ -1,9 +1,9 @@
-
 "use client";
 
 import { FormEvent, useState } from "react";
 import { useRouter } from "next/navigation";
 import Navbar from "../components/Navbar";
+import { validateDuration, MAX_CASE_DURATION } from "../lib/caseValidation";
 
 type FieldName =
   | "name"
@@ -12,7 +12,8 @@ type FieldName =
   | "technologyType"
   | "date"
   | "duration"
-  | "accuracy";
+  | "accuracy"
+  | "status";
 
 type FieldErrors = Partial<Record<FieldName, string>>;
 
@@ -76,6 +77,31 @@ export default function AddCasePage() {
     ) : null;
   }
 
+  function focusField(field: FieldName) {
+    requestAnimationFrame(() => {
+      const input = document.getElementById(field);
+      input?.scrollIntoView({ behavior: "smooth", block: "center" });
+      input?.focus({ preventScroll: true });
+    });
+  }
+
+  function mapApiField(field: unknown): FieldName | null {
+    if (field === "type") return "technologyType";
+
+    switch (field) {
+      case "name":
+      case "procedure":
+      case "region":
+      case "date":
+      case "duration":
+      case "accuracy":
+      case "status":
+        return field;
+      default:
+        return null;
+    }
+  }
+
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
 
@@ -105,14 +131,13 @@ export default function AddCasePage() {
       nextErrors.date = "Select a case date.";
     }
 
-    if (!duration.trim()) {
-      nextErrors.duration = "Enter a duration in minutes.";
-    } else if (
-      !Number.isSafeInteger(Number(duration)) ||
-      Number(duration) <= 0
-    ) {
-      nextErrors.duration =
-        "Duration must be a positive whole number.";
+    const durationError = validateDuration(duration);
+    if (durationError) {
+      nextErrors.duration = durationError;
+    }
+
+    if (!status) {
+      nextErrors.status = "Select a status.";
     }
 
     if (
@@ -121,7 +146,7 @@ export default function AddCasePage() {
         Number(accuracy) < 0)
     ) {
       nextErrors.accuracy =
-        "Navigation accuracy cannot be negative.";
+        "Navigation accuracy must be a valid number greater than or equal to zero.";
     }
 
     setErrors(nextErrors);
@@ -131,16 +156,7 @@ export default function AddCasePage() {
     )[0];
 
     if (firstInvalid) {
-      requestAnimationFrame(() => {
-        const input = document.getElementById(firstInvalid);
-
-        input?.scrollIntoView({
-          behavior: "smooth",
-          block: "center",
-        });
-
-        input?.focus({ preventScroll: true });
-      });
+      focusField(firstInvalid);
 
       return;
     }
@@ -173,7 +189,7 @@ export default function AddCasePage() {
         }),
       });
 
-      const result = await response.json();
+      const result = await response.json().catch(() => null);
 
       if (!response.ok) {
         if (response.status === 401) {
@@ -185,17 +201,25 @@ export default function AddCasePage() {
             "Your account does not have permission to create cases."
           );
         } else {
-          setSaveError(
-            typeof result.error === "string"
+          const message =
+            typeof result?.error === "string"
               ? result.error
-              : "Unable to save the case. Please try again."
-          );
+              : "Unable to save the case. Please try again.";
+
+          const field = mapApiField(result?.field);
+
+          if (response.status === 400 && field) {
+            setErrors({ [field]: message });
+            focusField(field);
+          } else {
+            setSaveError(message);
+          }
         }
 
         return;
       }
 
-      if (!result.case?.id) {
+      if (!result?.case?.id) {
         setSaveError(
           "The server returned an unexpected response. Check the database before trying again."
         );
@@ -392,6 +416,7 @@ export default function AddCasePage() {
                 id="duration"
                 type="number"
                 min="1"
+                max={MAX_CASE_DURATION}
                 step="1"
                 value={duration}
                 aria-invalid={Boolean(errors.duration)}
@@ -493,15 +518,19 @@ export default function AddCasePage() {
               <select
                 id="status"
                 value={status}
-                onChange={(event) =>
-                  setStatus(event.target.value)
-                }
-                className="w-full rounded-lg border border-slate-300 bg-white px-4 py-3 outline-none focus:ring-2 focus:ring-cyan-500"
+                aria-invalid={Boolean(errors.status)}
+                aria-describedby={errors.status ? "status-error" : undefined}
+                onChange={(event) => {
+                  setStatus(event.target.value);
+                  clearError("status");
+                }}
+                className={fieldClass("status")}
               >
                 <option>Planned</option>
                 <option>Completed</option>
                 <option>Cancelled</option>
               </select>
+              {fieldError("status")}
             </div>
           </div>
 
